@@ -87,19 +87,29 @@ function rpcSafe_(fn, args) {
   if (RPC_OK_.indexOf(fn) < 0) return { ok: false, error: '허용되지 않은 기능: ' + fn };
   try {
     if (fn === 'getBoard') return { ok: true, data: boardCached_() };
-    const out = globalThis[fn].apply(null, Array.isArray(args) ? args : []);
+    let out;
+    if (RPC_LOCK_.indexOf(fn) >= 0) { // 칸반 저장은 한 번에 하나씩 (동시 저장으로 덮어쓰기 방지)
+      const lock = LockService.getScriptLock(); lock.waitLock(25000);
+      try { out = globalThis[fn].apply(null, Array.isArray(args) ? args : []); } finally { bumpBoard_(); lock.releaseLock(); }
+    } else out = globalThis[fn].apply(null, Array.isArray(args) ? args : []);
     try { CacheService.getScriptCache().remove('board'); } catch (e) {} // 바뀐 게 있으니 저장해 둔 칸반 버림
     return { ok: true, data: out === undefined ? null : out };
   }
   catch (e) { return { ok: false, error: String(e.message || e) }; }
 }
-/** 칸반 데이터를 3분간 서버에 저장해 두고 바로 돌려줌 (앱에서 고치면 즉시 지움) */
+const RPC_LOCK_ = ['updateStatus', 'addTask', 'updateTask', 'hideTask', 'restoreTask', 'addEvent', 'updateEvent', 'addProject', 'updateProject', 'deleteProject', 'markMail', 'mailToTask', 'addMemo', 'updateMemo', 'deleteMemo', 'deleteEvent'];
+/** 시트에 뭔가 쓰면 칸반 저장본 버전을 바꿈 → 예전 칸반을 다시 돌려주지 않음 (tbl_ put/append/remove에서도 호출) */
+function bumpBoard_() {
+  try { const c = CacheService.getScriptCache(); c.remove('board'); c.put('bv', String(Date.now()) + Math.random(), 21600); } catch (e) {}
+}
+/** 칸반 데이터를 3분간 서버에 저장 (버전이 같을 때만 사용, 읽는 도중 바뀌면 저장 안 함) */
 function boardCached_() {
   const c = CacheService.getScriptCache();
+  const v0 = c.get('bv') || '0';
   const hit = c.get('board');
-  if (hit) return JSON.parse(hit);
+  if (hit) { try { const o = JSON.parse(hit); if (o && o.v === v0) return o.b; } catch (e) {} }
   const b = JSON.parse(JSON.stringify(getBoard()));
-  try { c.put('board', JSON.stringify(b), 180); } catch (e) {}
+  if ((c.get('bv') || '0') === v0) { try { c.put('board', JSON.stringify({ v: v0, b: b }), 180); } catch (e) {} }
   return b;
 }
 function doPost(e) {
