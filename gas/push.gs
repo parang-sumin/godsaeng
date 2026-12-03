@@ -90,7 +90,7 @@ function rpcSafe_(fn, args) {
     let out;
     if (RPC_LOCK_.indexOf(fn) >= 0) { // 칸반 저장은 한 번에 하나씩 (동시 저장으로 덮어쓰기 방지)
       const lock = LockService.getScriptLock(); lock.waitLock(25000);
-      try { out = globalThis[fn].apply(null, Array.isArray(args) ? args : []); } finally { bumpBoard_(); lock.releaseLock(); }
+      try { out = globalThis[fn].apply(null, Array.isArray(args) ? args : []); } finally { bumpBoard_(); publishBoard_(); lock.releaseLock(); }
     } else out = globalThis[fn].apply(null, Array.isArray(args) ? args : []);
     try { CacheService.getScriptCache().remove('board'); } catch (e) {} // 바뀐 게 있으니 저장해 둔 칸반 버림
     return { ok: true, data: out === undefined ? null : out };
@@ -102,6 +102,21 @@ const RPC_LOCK_ = ['updateStatus', 'addTask', 'updateTask', 'hideTask', 'restore
 function bumpBoard_() {
   try { const c = CacheService.getScriptCache(); c.remove('board'); c.put('bv', String(Date.now()) + Math.random(), 21600); } catch (e) {}
 }
+/* ── 실시간: 칸반을 Firestore 문서 boards/main 에 올림 → 앱이 즉시 받음 (syncTasks 끝에서도 호출) ── */
+function publishBoard_() {
+  try {
+    const b = JSON.parse(JSON.stringify(getBoard()));
+    const url = 'https://firestore.googleapis.com/v1/projects/' + FCM_PROJECT + '/databases/(default)/documents/boards/main';
+    const r = UrlFetchApp.fetch(url, { method: 'patch', contentType: 'application/json', muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'x-goog-user-project': FCM_PROJECT },
+      payload: JSON.stringify({ fields: { json: { stringValue: JSON.stringify(b) }, at: { integerValue: String(Date.now()) } } }) });
+    if (r.getResponseCode() !== 200) console.warn('실시간 올리기 실패 ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 300));
+    try { const c = CacheService.getScriptCache(); c.put('board', JSON.stringify({ v: c.get('bv') || '0', b: b }), 180); } catch (e) {}
+    return r.getResponseCode();
+  } catch (e) { console.warn('실시간 올리기 오류 ' + e); return 0; }
+}
+function testPublish() { Logger.log(publishBoard_()); }
+
 /** 칸반 데이터를 3분간 서버에 저장 (버전이 같을 때만 사용, 읽는 도중 바뀌면 저장 안 함) */
 function boardCached_() {
   const c = CacheService.getScriptCache();
