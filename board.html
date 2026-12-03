@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>업무 칸반</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--text:#1d1f23;--muted:#6b7280;--line:#e3e5ea;--accent:#3b5bdb;--late:#e03131;--field:#f1f3f5}
+@media (prefers-color-scheme:dark){:root{--bg:#121316;--card:#24262c;--text:#eceef2;--muted:#9aa0aa;--line:#2f323a;--accent:#748ffc;--late:#ff6b6b;--field:#1b1d22}}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font-family:Pretendard,-apple-system,BlinkMacSystemFont,sans-serif;font-size:14px;line-height:1.45}
+header{display:flex;align-items:center;gap:10px;padding:14px 16px 6px;flex-wrap:wrap}
+h1{font-size:20px;margin:0;letter-spacing:-.02em;outline:none;border-radius:6px;padding:2px 4px}h1:focus{background:var(--field)}
+.sp{flex:1}.muted{color:var(--muted);font-size:12px}
+.btn{font:inherit;font-weight:600;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:8px;padding:7px 12px;cursor:pointer}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.add{display:flex;gap:8px;padding:6px 16px 10px}.add input{flex:1;font:inherit;border:1px solid var(--line);border-radius:8px;padding:9px 11px;background:var(--card);color:var(--text)}
+.board{display:grid;grid-template-columns:repeat(4,minmax(220px,1fr));gap:12px;padding:4px 16px 24px;overflow-x:auto}
+@media (max-width:760px){.board{grid-template-columns:repeat(4,82vw);scroll-snap-type:x mandatory}.col{scroll-snap-align:start}}
+.col{background:var(--field);border-radius:12px;padding:10px;min-height:200px;display:flex;flex-direction:column;gap:8px}
+.col.over{outline:2px dashed var(--accent);outline-offset:-4px}
+.col h2{font-size:13px;margin:2px 4px 4px;display:flex;align-items:center;gap:6px}.dot{width:8px;height:8px;border-radius:50%}
+.cnt{color:var(--muted);font-weight:500}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 10px;cursor:grab;user-select:none}
+.card.drag{opacity:.4}.card .t{font-weight:600;word-break:break-word}.card .m{color:var(--muted);font-size:12.5px;margin-top:3px;white-space:pre-wrap;word-break:break-word}
+.card .d{font-size:11.5px;font-weight:700;color:var(--muted);margin-top:4px}.card .d.late{color:var(--late)}
+.empty{color:var(--muted);font-size:12.5px;text-align:center;padding:14px 0}
+dialog{border:0;border-radius:14px;padding:0;width:min(420px,92vw);background:var(--card);color:var(--text)}dialog::backdrop{background:rgba(0,0,0,.35)}
+.dl{padding:16px;display:flex;flex-direction:column;gap:10px}.dl label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:4px}
+.dl input,.dl textarea,.dl select{font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--field);color:var(--text)}
+.dl textarea{min-height:90px;resize:vertical}.row{display:flex;gap:8px;justify-content:flex-end}.danger{color:var(--late);margin-right:auto}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1d1f23;color:#fff;padding:8px 14px;border-radius:999px;font-size:13px;display:none;z-index:9}
+#gate{max-width:420px;margin:60px auto;padding:0 20px;text-align:center}#gate h1{font-size:24px;margin-bottom:8px}
+</style>
+</head>
+<body>
+<div id="gate" hidden>
+  <h1>새 칸반 만들기</h1>
+  <p class="muted">링크를 가진 사람은 누구나 같이 보고 고칠 수 있어요.</p>
+  <div class="add" style="padding:12px 0"><input id="newName" placeholder="칸반 이름 (예: 마케팅팀 업무)"><button class="btn pri" id="create">만들기</button></div>
+</div>
+<div id="app" hidden>
+  <header>
+    <h1 id="title" contenteditable="true" spellcheck="false">업무 칸반</h1>
+    <span class="muted" id="sync">연결 중…</span><span class="sp"></span>
+    <button class="btn" id="share">🔗 링크 복사</button>
+  </header>
+  <div class="add"><input id="newCard" placeholder="할 일 추가 (엔터)" maxlength="200"><button class="btn pri" id="addBtn">추가</button></div>
+  <div class="board" id="board"></div>
+</div>
+<dialog id="dlg"><form method="dialog" class="dl" id="form">
+  <label>제목<input id="fTitle" maxlength="200" required></label>
+  <label>상태<select id="fStatus"></select></label>
+  <label>마감일<input id="fDue" type="date"></label>
+  <label>메모<textarea id="fMemo" maxlength="2000"></textarea></label>
+  <div class="row"><button type="button" class="btn danger" id="fDel">삭제</button><button type="button" class="btn" id="fCancel">취소</button><button class="btn pri" id="fSave">저장</button></div>
+</form></dialog>
+<div id="toast"></div>
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+import { initializeFirestore, persistentLocalCache, doc, collection, onSnapshot, setDoc, updateDoc, deleteDoc, getDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+const app = initializeApp({ apiKey: 'AIzaSyD34Z7lyAvZhb5J5lo9nfeV2YwpMyGRLOo', authDomain: 'godsaeng-233c4.firebaseapp.com', projectId: 'godsaeng-233c4', appId: '1:1097517603627:web:dfe2239b8213937147c36e' }, 'board');
+const db = initializeFirestore(app, { localCache: persistentLocalCache() });
+const COLS = [['todo', '할 일', '#868e96'], ['doing', '진행 중', '#3b5bdb'], ['hold', '보류', '#f59f00'], ['done', '완료', '#2f9e44']];
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const toast = t => { $('toast').textContent = t; $('toast').style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').style.display = 'none', 2200); };
+const rid = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
+const bid = (location.hash || '').slice(1);
+
+if (!/^[a-z0-9]{20,}$/.test(bid)) {
+  $('gate').hidden = false;
+  const make = async () => {
+    const id = rid(24), name = $('newName').value.trim() || '업무 칸반';
+    $('create').disabled = true;
+    try { await setDoc(doc(db, 'shared', id), { title: name, created: serverTimestamp() }); location.hash = id; location.reload(); }
+    catch (e) { $('create').disabled = false; toast('만들기 실패: ' + e.code); }
+  };
+  $('create').onclick = make; $('newName').onkeydown = e => { if (e.key === 'Enter') make(); };
+} else start();
+
+function start() {
+  $('app').hidden = false;
+  const bref = doc(db, 'shared', bid), cref = collection(db, 'shared', bid, 'cards');
+  let cards = [], editing = null;
+  $('fStatus').innerHTML = COLS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
+  onSnapshot(bref, s => {
+    if (!s.exists()) { $('sync').textContent = '없는 칸반이에요 — 링크를 확인해 주세요'; return; }
+    const t = s.data().title || '업무 칸반';
+    if (document.activeElement !== $('title')) $('title').textContent = t;
+    document.title = t;
+  });
+  onSnapshot(cref, snap => {
+    cards = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    $('sync').textContent = snap.metadata.hasPendingWrites ? '저장 중…' : '실시간 연결됨';
+    render();
+  }, e => { $('sync').textContent = '연결 실패 (' + e.code + ')'; });
+  $('title').onblur = () => { const t = $('title').textContent.trim().slice(0, 60) || '업무 칸반'; updateDoc(bref, { title: t }).catch(() => toast('이름 저장 실패')); };
+  $('title').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('title').blur(); } };
+  $('share').onclick = async () => { try { await navigator.clipboard.writeText(location.href); toast('링크를 복사했어요'); } catch (_) { prompt('이 링크를 복사하세요', location.href); } };
+  const addCard = async () => {
+    const title = $('newCard').value.trim(); if (!title) return;
+    $('newCard').value = '';
+    const top = Math.min(0, ...cards.filter(c => c.status === 'todo').map(c => c.order || 0)) - 1;
+    await setDoc(doc(cref, rid(16)), { title, memo: '', due: '', status: 'todo', order: top, created: Date.now(), updated: Date.now() }).catch(e => toast('추가 실패: ' + e.code));
+  };
+  $('addBtn').onclick = addCard; $('newCard').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) addCard(); };
+
+  const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  function render() {
+    $('board').innerHTML = COLS.map(([k, l, c]) => {
+      const list = cards.filter(x => (x.status || 'todo') === k).sort((a, b) => (a.order || 0) - (b.order || 0) || (a.created || 0) - (b.created || 0));
+      return `<section class="col" data-col="${k}"><h2><span class="dot" style="background:${c}"></span>${l} <span class="cnt">${list.length}</span></h2>` +
+        (list.length ? list.map(x => `<div class="card" draggable="true" data-id="${x.id}"><div class="t">${esc(x.title)}</div>` +
+          (x.memo ? `<div class="m">${esc(String(x.memo).slice(0, 120))}</div>` : '') +
+          (x.due ? `<div class="d ${x.due < today && k !== 'done' ? 'late' : ''}">📅 ${esc(x.due.slice(5).replace('-', '/'))}</div>` : '') + '</div>').join('') : '<div class="empty">비어 있어요</div>') + '</section>';
+    }).join('');
+  }
+  // 카드 누르면 편집
+  $('board').addEventListener('click', e => { const el = e.target.closest('.card'); if (!el) return; open(cards.find(c => c.id === el.dataset.id)); });
+  function open(c) {
+    if (!c) return; editing = c;
+    $('fTitle').value = c.title || ''; $('fStatus').value = c.status || 'todo'; $('fDue').value = c.due || ''; $('fMemo').value = c.memo || '';
+    $('dlg').showModal();
+  }
+  $('fCancel').onclick = () => $('dlg').close();
+  $('form').onsubmit = e => {
+    e.preventDefault(); if (!editing) return;
+    const patch = { title: $('fTitle').value.trim() || editing.title, status: $('fStatus').value, due: $('fDue').value, memo: $('fMemo').value, updated: Date.now() };
+    updateDoc(doc(cref, editing.id), patch).catch(er => toast('저장 실패: ' + er.code)); $('dlg').close();
+  };
+  $('fDel').onclick = () => {
+    if ($('fDel').dataset.c !== '1') { $('fDel').dataset.c = '1'; $('fDel').textContent = '한 번 더 누르면 삭제'; return; }
+    deleteDoc(doc(cref, editing.id)).catch(er => toast('삭제 실패: ' + er.code)); $('dlg').close();
+  };
+  $('dlg').addEventListener('close', () => { $('fDel').dataset.c = ''; $('fDel').textContent = '삭제'; });
+  // 끌어서 옮기기 (PC)
+  let dragId = null;
+  $('board').addEventListener('dragstart', e => { const el = e.target.closest('.card'); if (!el) return; dragId = el.dataset.id; el.classList.add('drag'); e.dataTransfer.effectAllowed = 'move'; });
+  $('board').addEventListener('dragend', e => { const el = e.target.closest('.card'); if (el) el.classList.remove('drag'); document.querySelectorAll('.col.over').forEach(c => c.classList.remove('over')); });
+  $('board').addEventListener('dragover', e => { const col = e.target.closest('.col'); if (!col || !dragId) return; e.preventDefault(); document.querySelectorAll('.col.over').forEach(c => c !== col && c.classList.remove('over')); col.classList.add('over'); });
+  $('board').addEventListener('drop', e => {
+    const col = e.target.closest('.col'); if (!col || !dragId) return; e.preventDefault(); col.classList.remove('over');
+    const status = col.dataset.col, list = cards.filter(x => (x.status || 'todo') === status && x.id !== dragId).sort((a, b) => (a.order || 0) - (b.order || 0));
+    const after = [...col.querySelectorAll('.card')].filter(c => c.dataset.id !== dragId).find(c => e.clientY < c.getBoundingClientRect().top + c.offsetHeight / 2);
+    let order;
+    if (!after) order = (list.length ? (list[list.length - 1].order || 0) : 0) + 1;
+    else { const i = list.findIndex(x => x.id === after.dataset.id); const prev = list[i - 1]; order = prev ? ((prev.order || 0) + (list[i].order || 0)) / 2 : (list[i].order || 0) - 1; }
+    updateDoc(doc(cref, dragId), { status, order, updated: Date.now() }).catch(er => toast('이동 실패: ' + er.code));
+    dragId = null;
+  });
+}
+</script>
+</body>
+</html>
