@@ -139,6 +139,7 @@ async function showMain() {
   const VIEWS = ['kanban', 'brief', 'lang', 'support'];
   const $views = document.getElementById('views'), $toast = document.getElementById('toast');
   const frames = {}, touched = {}, loading = {};
+  let returnedAt = Date.now(); // 앱을 연 직후·돌아온 직후에는 새 화면으로 교체
   let cur = '';
   const SHIM = '<script>(function(){var P=window.parent;function mk(s,f){var h={withSuccessHandler:function(x){return mk(x,f)},withFailureHandler:function(x){return mk(s,x)},withUserObject:function(){return h}};' +
     'return new Proxy(h,{get:function(t,n){if(n in t)return t[n];return function(){var a=[].slice.call(arguments);P.__rpc(n,a).then(function(r){s&&s(r)},function(e){if(f)f(e);else console.error(e)})}}})}' +
@@ -174,7 +175,7 @@ async function showMain() {
         try { localStorage.setItem('pg:' + p, r.html); } catch (_) {}
         if (!frames[p]) mount(p, r.html);
         else if (r.html !== old || force) {
-          if (!touched[p] || p !== cur || force) mount(p, r.html);
+          if (!touched[p] || p !== cur || force || Date.now() - returnedAt < 15000) mount(p, r.html);
           else toast('새 내용이 있어요 · 탭을 한 번 더 누르면 새로고침', 3500);
         }
       } catch (e) {
@@ -186,6 +187,7 @@ async function showMain() {
   const open = p => {
     p = VIEWS.indexOf(p) >= 0 ? p : 'kanban';
     if (p === cur && frames[p]) { toast('새로고침 중…', 1200); fetchPage(p, true); return; } // 같은 탭 다시 누르면 새로고침
+    try { const d = frames[cur] && frames[cur].contentDocument; const a = d && d.activeElement; if (a && a.blur && /^(INPUT|TEXTAREA)$/.test(a.tagName)) a.blur(); } catch (_) {} // 쓰던 메모 저장
     cur = p;
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.p === p));
     Object.keys(frames).forEach(k => frames[k].classList.toggle('on', k === p));
@@ -207,7 +209,7 @@ async function showMain() {
   let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) hiddenAt = Date.now();
-    else if (hiddenAt && Date.now() - hiddenAt > 10 * 60 * 1000) VIEWS.forEach(v => { if (frames[v]) fetchPage(v); });
+    else if (hiddenAt && Date.now() - hiddenAt > 10 * 60 * 1000) { returnedAt = Date.now(); VIEWS.forEach(v => { if (frames[v]) fetchPage(v); }); }
   });
   open(new URLSearchParams(location.search).get('p'));
   if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.open) open(e.data.open); });
