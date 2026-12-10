@@ -156,7 +156,7 @@ async function showMain() {
     return j.data;
   };
   const toast = (t, ms) => { $toast.textContent = t; $toast.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => { $toast.style.display = 'none'; }, ms || 2500); };
-  const inject = html => /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + SHIM) : SHIM + html;
+  const inject = html => { const pre = SHIM + '<script>window.__rtWanted=' + (localStorage.getItem('rtOk') === '1') + ';<\/script>'; return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + pre) : pre + html; };
   const mount = (p, html) => {
     let f = frames[p];
     if (!f) { f = frames[p] = document.createElement('iframe'); f.setAttribute('allow', 'clipboard-write'); $views.appendChild(f); }
@@ -197,6 +197,7 @@ async function showMain() {
     fs.onSnapshot(fs.doc(db, 'boards', 'main'), snap => {
       if (!snap.exists()) return;
       try { lastBoard = JSON.parse(snap.data().json); } catch (_) { return; }
+      try { localStorage.setItem('rtOk', '1'); } catch (_) {}
       try { localStorage.setItem('gsBoard', JSON.stringify(lastBoard)); } catch (_) {}
       $rt.style.display = 'none';
       deliverBoard();
@@ -227,7 +228,7 @@ async function showMain() {
       let started = false;
       au.onAuthStateChanged(auth, u => {
         if (u && !started) { started = true; listen(); }
-        else if (!u) { $rt.textContent = '⚡ 실시간 켜기'; $rt.style.display = 'block'; }
+        else if (!u) { try { localStorage.removeItem('rtOk'); } catch (_) {} $rt.textContent = '⚡ 실시간 켜기'; $rt.style.display = 'block'; }
       });
     } catch (e) { console.warn('실시간 준비 실패', e); }
   })();
@@ -252,7 +253,7 @@ async function showMain() {
   setTimeout(() => VIEWS.forEach((v, i) => setTimeout(() => {
     if (!frames[v]) { const c = localStorage.getItem('pg:' + v); if (c) mount(v, c); }
     if (v !== cur) fetchPage(v);
-  }, 400 * i)), 1500);
+  }, 1500 * i)), 5000);
   // 앱으로 돌아왔을 때 오래됐으면 뒤에서 갱신
   let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => {
@@ -296,7 +297,7 @@ async function showMain() {
   if (!key) return showSetup();
   showMain();
   // 연결 코드 확인은 뒤에서 (틀렸을 때만 다시 입력 화면)
-  api({ api: 'ping' }).then(r => { if (r && r.ok === false) { localStorage.removeItem('gk'); key = ''; showSetup('연결 코드를 다시 넣어주세요.'); } }).catch(() => {});
+  setTimeout(() => api({ api: 'ping' }).then(r => { if (r && r.ok === false) { localStorage.removeItem('gk'); key = ''; showSetup('연결 코드를 다시 넣어주세요.'); } }).catch(() => {}), 8000);
   return;
   showMain();
 })();
