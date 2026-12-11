@@ -1,0 +1,39 @@
+name: 쫄병 본부 배포 (Firebase Functions)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['functions/**', 'firebase.json']
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: functions
+      - run: npm test
+        working-directory: functions
+      - name: 서비스 계정 키 준비
+        run: echo '${{ secrets.FIREBASE_SERVICE_ACCOUNT }}' > "$RUNNER_TEMP/sa.json"
+      - name: 비밀값을 Firebase 금고에 저장 (GitHub Secrets → Firebase Secret Manager)
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+          AI_GATEWAY_KEY: ${{ secrets.AI_GATEWAY_KEY }}
+          JJOL_KEY: ${{ secrets.JJOL_KEY }}
+          JANDI_WEBHOOK: ${{ secrets.JANDI_WEBHOOK }}
+        run: |
+          for name in AI_GATEWAY_KEY JJOL_KEY JANDI_WEBHOOK; do
+            val="${!name}"
+            if [ -n "$val" ]; then
+              printf '%s' "$val" | npx --yes firebase-tools@latest functions:secrets:set "$name" --data-file=- --project godsaeng-233c4 --non-interactive --force
+            fi
+          done
+      - name: 배포
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+        run: npx --yes firebase-tools@latest deploy --only functions:jjol --project godsaeng-233c4 --force --non-interactive
