@@ -131,9 +131,25 @@ function doPost(e) {
   const json = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
   let b = {};
   try { b = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) { return json({ ok: false, error: 'json' }); }
+  if (b.login) return json(googleLogin_(b.login)); // 구글 로그인 → 앱 열쇠
   if (!keyOk_(b.k)) return json({ ok: false, error: 'key' });
   return json(rpcSafe_(b.fn, b.args));
 }
 
 function keyOk_(k) { const key = prop_('APP_KEY'); return !!key && k === key; }
 
+
+/* ── 앱 입구: 허용된 구글 계정만 (Firebase 로그인 토큰을 구글에 확인) ── */
+const LOGIN_OK_ = ['by.parang@gmail.com', 'boltnnut@boltnnut.com'];
+const FB_WEB_KEY_ = 'AIzaSyD34Z7lyAvZhb5J5lo9nfeV2YwpMyGRLOo'; // Firebase 웹 공개 키 (앱 화면에도 들어있는 값)
+function googleLogin_(idToken) {
+  try {
+    const r = UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + FB_WEB_KEY_, {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify({ idToken: String(idToken) }) });
+    if (r.getResponseCode() !== 200) return { ok: false, error: '로그인 확인 실패 · 다시 시도해주세요' };
+    const u = (JSON.parse(r.getContentText()).users || [])[0] || {};
+    const em = String(u.email || '').toLowerCase();
+    if (!u.emailVerified || LOGIN_OK_.indexOf(em) < 0) return { ok: false, error: '허용되지 않은 계정이에요 (' + em + ')' };
+    return { ok: true, key: prop_('APP_KEY'), email: em };
+  } catch (e) { return { ok: false, error: '로그인 확인 오류' }; }
+}

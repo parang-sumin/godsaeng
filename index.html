@@ -81,25 +81,48 @@ async function api(params) {
   return r.json();
 }
 
+/* 입구: 허용된 구글 계정으로 로그인 → 서버가 계정 확인 후 앱 열쇠를 내줌 (기기에 저장, 다음부터 바로 열림) */
+const fbAuth = async () => {
+  const [a, au] = await Promise.all([
+    import('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'),
+    import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'),
+  ]);
+  return { au, auth: au.getAuth(a.getApps()[0] || a.initializeApp(firebaseConfig)) };
+};
+async function exchange(user) {
+  const tok = await user.getIdToken(true);
+  const r = await (await fetch(GAS, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ login: tok }) })).json();
+  if (!r.ok || !r.key) throw new Error(r.error || '로그인 확인 실패');
+  key = r.key; localStorage.setItem('gk', key);
+}
 function showSetup(err) {
   $app.innerHTML = `
     <div class="screen">
       <h1>갓생 ✅</h1>
-      <p>처음 한 번만 <b>연결 코드</b>를 넣어주세요.</p>
-      <input id="key" placeholder="연결 코드 붙여넣기" autocomplete="off" autocapitalize="off">
-      <button id="go">연결</button>
+      <p>허용된 <b>구글 계정</b>으로 로그인해주세요.</p>
+      <button id="go">구글로 로그인</button>
       <p id="msg">${err || ''}</p>
     </div>`;
+  const $m = document.getElementById('msg');
+  let F = null, busy = false;
+  fbAuth().then(f => {
+    F = f;
+    f.au.getRedirectResult(f.auth).catch(e => { $m.textContent = '로그인 실패: ' + (e.code || e.message); });
+    f.au.onAuthStateChanged(f.auth, async u => {
+      if (!u || key || busy) return;
+      busy = true; $m.textContent = '계정 확인 중…';
+      try { await exchange(u); showMain(); }
+      catch (e) { $m.textContent = e.message; try { await f.au.signOut(f.auth); } catch (_) {} }
+      finally { busy = false; }
+    });
+  }).catch(() => { $m.textContent = '로그인 준비 실패 · 새로고침해주세요'; });
   document.getElementById('go').onclick = async () => {
-    key = document.getElementById('key').value.trim();
-    document.getElementById('msg').textContent = '확인 중…';
-    try {
-      const r = await api({ api: 'ping' });
-      if (!r.ok) throw new Error();
-      localStorage.setItem('gk', key);
-      showMain();
-    } catch (_) {
-      document.getElementById('msg').textContent = '코드가 맞지 않아요. 다시 확인해주세요.';
+    if (!F) { $m.textContent = '준비 중… 잠시 후 다시 눌러주세요'; return; }
+    const prov = new F.au.GoogleAuthProvider(); prov.setCustomParameters({ prompt: 'select_account' });
+    try { await F.au.signInWithPopup(F.auth, prov); }
+    catch (e) {
+      if (/popup|cancelled-popup|operation-not-supported/.test(e.code || '')) { try { await F.au.signInWithRedirect(F.auth, prov); return; } catch (e2) { e = e2; } }
+      $m.textContent = '로그인 실패: ' + (e.code || e.message);
     }
   };
 }
@@ -205,7 +228,7 @@ async function showMain() {
   };
   const login = async () => {
     const { au, auth } = RT;
-    const prov = new au.GoogleAuthProvider(); prov.setCustomParameters({ login_hint: 'by.parang@gmail.com', prompt: 'select_account' });
+    const prov = new au.GoogleAuthProvider(); prov.setCustomParameters({ prompt: 'select_account' });
     try { await au.signInWithPopup(auth, prov); }
     catch (e) {
       if (/popup|cancelled-popup|operation-not-supported/.test(e.code || '')) { try { await au.signInWithRedirect(auth, prov); return; } catch (e2) { e = e2; } }
@@ -296,8 +319,8 @@ async function showMain() {
 (async () => {
   if (!key) return showSetup();
   showMain();
-  // 연결 코드 확인은 뒤에서 (틀렸을 때만 다시 입력 화면)
-  setTimeout(() => api({ api: 'ping' }).then(r => { if (r && r.ok === false) { localStorage.removeItem('gk'); key = ''; showSetup('연결 코드를 다시 넣어주세요.'); } }).catch(() => {}), 8000);
+  // 열쇠 확인은 뒤에서 (틀렸을 때만 다시 입력 화면)
+  setTimeout(() => api({ api: 'ping' }).then(r => { if (r && r.ok === false) { localStorage.removeItem('gk'); key = ''; showSetup('다시 로그인해주세요.'); } }).catch(() => {}), 8000);
   return;
   showMain();
 })();
