@@ -153,3 +153,5 @@ function googleLogin_(idToken) {
     return { ok: true, key: prop_('APP_KEY'), email: em };
   } catch (e) { return { ok: false, error: '로그인 확인 오류' }; }
 }
+
+/* 새 앱(Firebase) 1단계: 칸반 데이터를 Firestore gs/main/items 로 복사 — 라이브 Code.gs에 있음(편집기에서 실행) */
